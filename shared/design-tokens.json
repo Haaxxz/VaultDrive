@@ -1,0 +1,10 @@
+{
+  "spacing": {"screen": 20, "card": 16, "gridGap": 12, "section": 24},
+  "radius": {"card": 20, "tile": 18, "chip": 999, "iconTile": 13},
+  "icon": {"file": 22, "tab": 24, "touchTarget": 44, "tile": 40},
+  "colour": {
+    "day": {"bg": "#F4F6FB", "card": "#FFFFFF", "ink": "#101828", "muted": "#667085", "line": "#E6EAF2"},
+    "night": {"bg": "#070B14", "card": "#111827", "ink": "#F8FAFC", "muted": "#98A2B3", "line": "#243044"},
+    "accentStart": "#2AABEE", "accentEnd": "#7C5CFF"
+  }
+}

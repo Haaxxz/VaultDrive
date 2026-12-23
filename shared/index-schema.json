@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "vault": {"channelId": "string", "createdAt": "iso8601"},
+  "folder": {"id": "uuid", "name": "string", "parentId": "uuid|null", "icon": "string", "colour": "string"},
+  "item": {
+    "id": "uuid", "name": "string", "kind": "video|photo|audio|document|archive|app|other",
+    "size": 0, "mime": "string", "sha256": "string|null",
+    "folderId": "uuid|null", "tags": [], "favourite": false, "trashedAt": "iso8601|null",
+    "storage": {"mode": "vault|reference|local", "chatId": "string", "messageId": "string", "chunkMessageIds": []},
+    "provenance": {"sourceChatId": "string|null", "sourceMessageId": "string|null", "sender": "string|null", "originalName": "string|null"}
+  },
+  "transfer": {"id": "uuid", "itemId": "uuid", "direction": "download|upload|copy|relay", "state": "queued|running|paused|failed|done", "bytesDone": 0, "bytesTotal": 0, "speedBps": 0, "etaSeconds": 0}
+}

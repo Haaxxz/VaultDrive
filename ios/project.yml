@@ -1,0 +1,14 @@
+name: VaultDrive
+options:
+  bundleIdPrefix: app.vaultdrive
+targets:
+  VaultDrive:
+    type: application
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources: [VaultDrive]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.vaultdrive.ios
+        INFOPLIST_FILE: VaultDrive/Info.plist
+        SWIFT_VERSION: "5.9"
