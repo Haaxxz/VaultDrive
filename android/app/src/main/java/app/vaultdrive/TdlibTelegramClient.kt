@@ -33,6 +33,7 @@ class TdlibTelegramClient(context: Context) : TelegramClient {
     private var waitingForParameters = false
     private var phoneNumber: String = ""
     private var loggingOut = false
+    private var myUserId: Long = 0L
 
     private fun emit(state: AuthState) {
         authState = state
@@ -231,6 +232,7 @@ class TdlibTelegramClient(context: Context) : TelegramClient {
                     val name = listOf(result.firstName, result.lastName)
                         .filter { it.isNotBlank() }.joinToString(" ")
                         .ifBlank { "Telegram user" }
+                    myUserId = result.id
                     val username = result.usernames?.activeUsernames?.firstOrNull()
                     emit(AuthState.Authenticated(TelegramUser(result.id, name, username)))
                 }
@@ -358,20 +360,230 @@ class TdlibTelegramClient(context: Context) : TelegramClient {
     }
 
     override fun loadChatFiles(chatId: String, onResult: (Result<List<VaultFile>>) -> Unit) {
-        // Per-chat media indexing is the next milestone; return an honest empty
-        // list rather than invented files.
-        if (authState !is AuthState.Authenticated) {
+        val active = client
+        val id = chatId.toLongOrNull()
+        if (active == null || authState !is AuthState.Authenticated || id == null) {
             onResult(Result.failure(IllegalStateException("Sign in to Telegram first.")))
-        } else {
-            onResult(Result.success(emptyList()))
+            return
+        }
+        loadChatFilesById(active, id, inVault = id == myUserId, onResult)
+    }
+
+    /**
+     * Real per-chat files via TDLib SearchChatMessages, one query per media
+     * filter (document/video/photo/audio/animation), 100 messages each,
+     * deduped by message id, newest first. Field assignment is used instead
+     * of constructors so generated-API arity changes cannot break the build.
+     */
+    private fun loadChatFilesById(
+        active: Client, chatId: Long, inVault: Boolean,
+        onResult: (Result<List<VaultFile>>) -> Unit
+    ) {
+        val filters: List<TdApi.SearchMessagesFilter> = listOf(
+            TdApi.SearchMessagesFilterDocument(),
+            TdApi.SearchMessagesFilterVideo(),
+            TdApi.SearchMessagesFilterPhoto(),
+            TdApi.SearchMessagesFilterAudio(),
+            TdApi.SearchMessagesFilterAnimation()
+        )
+        val collected = mutableListOf<VaultFile>()
+        val seen = mutableSetOf<Long>()
+        val remaining = AtomicInteger(filters.size)
+        var firstError: String? = null
+        filters.forEach { filter ->
+            val request = TdApi.SearchChatMessages().apply {
+                this.chatId = chatId
+                query = ""
+                senderId = null
+                fromMessageId = 0L
+                offset = 0
+                limit = 100
+                this.filter = filter
+            }
+            active.send(request) { result ->
+                synchronized(collected) {
+                    when (result) {
+                        is TdApi.FoundChatMessages -> result.messages.forEach { message ->
+                            if (seen.add(message.id)) {
+                                message.toVaultFile(inVault)?.let { collected.add(it) }
+                            }
+                        }
+                        is TdApi.Error -> if (firstError == null) firstError = humanise(result.message)
+                        else -> if (firstError == null) firstError = "Unexpected Telegram search response."
+                    }
+                }
+                if (remaining.decrementAndGet() == 0) {
+                    val sorted = synchronized(collected) {
+                        collected.sortedByDescending { it.dateEpochSec }
+                    }
+                    mainHandler.post {
+                        if (sorted.isEmpty() && firstError != null) {
+                            onResult(Result.failure(IllegalStateException(firstError)))
+                        } else {
+                            onResult(Result.success(sorted))
+                        }
+                    }
+                }
+            }
         }
     }
 
+    private fun TdApi.Message.toVaultFile(inVault: Boolean): VaultFile? {
+        val date = date.toLong()
+        fun build(name: String, kind: FileKind, file: TdApi.File, mime: String): VaultFile {
+            val bytes = maxOf(file.size, file.expectedSize)
+            val local = file.local?.takeIf { it.isDownloadingCompleted && it.path.isNotBlank() }?.path
+            return VaultFile(
+                id = "$chatId:$id:${file.id}",
+                name = name.ifBlank { "Telegram file ${file.id}" },
+                kind = kind,
+                size = formatSize(bytes),
+                meta = formatDate(date),
+                dateGroup = formatDate(date),
+                inVault = inVault,
+                offline = local != null,
+                owned = isOutgoing,
+                source = if (inVault) "Vault" else "Telegram",
+                sizeBytes = bytes,
+                dateEpochSec = date,
+                chatId = chatId,
+                messageId = id,
+                fileId = file.id,
+                localPath = local,
+                mimeType = mime
+            )
+        }
+        return when (val content = content) {
+            is TdApi.MessageDocument -> content.document.let { doc ->
+                build(doc.fileName, kindFor(doc.fileName, doc.mimeType), doc.document, doc.mimeType)
+            }
+            is TdApi.MessageVideo -> content.video.let { video ->
+                build(video.fileName.ifBlank { "Video ${video.video.id}.mp4" }, FileKind.Video, video.video, video.mimeType)
+            }
+            is TdApi.MessageAnimation -> content.animation.let { anim ->
+                build(anim.fileName.ifBlank { "Animation ${anim.animation.id}.mp4" }, FileKind.Video, anim.animation, anim.mimeType)
+            }
+            is TdApi.MessagePhoto -> content.photo.sizes.maxByOrNull { it.photo.size }?.let { size ->
+                build("Photo ${size.photo.id}.jpg", FileKind.Photo, size.photo, "image/jpeg")
+            }
+            is TdApi.MessageAudio -> content.audio.let { audio ->
+                val label = listOf(audio.performer, audio.title).filter { it.isNotBlank() }
+                    .joinToString(" - ").ifBlank { audio.fileName }
+                build(label, FileKind.Audio, audio.audio, audio.mimeType)
+            }
+            is TdApi.MessageVoiceNote -> content.voiceNote.let { voice ->
+                build("Voice note ${voice.voice.id}.ogg", FileKind.Audio, voice.voice, voice.mimeType)
+            }
+            is TdApi.MessageVideoNote -> content.videoNote.let { note ->
+                build("Video note ${note.video.id}.mp4", FileKind.Video, note.video, "video/mp4")
+            }
+            else -> null
+        }
+    }
+
+    private fun kindFor(name: String, mime: String): FileKind {
+        val ext = name.substringAfterLast('.', "").lowercase(Locale.ROOT)
+        return when {
+            mime.startsWith("video/") || ext in setOf("mp4", "mkv", "mov", "webm", "avi") -> FileKind.Video
+            mime.startsWith("image/") || ext in setOf("jpg", "jpeg", "png", "webp", "gif", "heic") -> FileKind.Photo
+            mime.startsWith("audio/") || ext in setOf("mp3", "m4a", "ogg", "flac", "wav", "opus") -> FileKind.Audio
+            mime == "application/pdf" || ext == "pdf" -> FileKind.Pdf
+            ext in setOf("zip", "rar", "7z", "tar", "gz", "xz") -> FileKind.Archive
+            ext in setOf("apk", "aab", "ipa") -> FileKind.App
+            else -> FileKind.Document
+        }
+    }
+
+    private fun formatSize(bytes: Long): String = when {
+        bytes <= 0L -> "—"
+        bytes < 1024L -> "$bytes B"
+        bytes < 1024L * 1024 -> "%.1f KB".format(Locale.US, bytes / 1024.0)
+        bytes < 1024L * 1024 * 1024 -> "%.1f MB".format(Locale.US, bytes / (1024.0 * 1024))
+        else -> "%.2f GB".format(Locale.US, bytes / (1024.0 * 1024 * 1024))
+    }
+
+    private fun formatDate(epochSec: Long): String {
+        if (epochSec <= 0L) return "—"
+        return java.text.SimpleDateFormat("d MMM yyyy", Locale.getDefault())
+            .format(java.util.Date(epochSec * 1000L))
+    }
+
     override fun loadVaultFiles(onResult: (Result<List<VaultFile>>) -> Unit) {
-        if (authState !is AuthState.Authenticated) {
+        val active = client
+        if (active == null || authState !is AuthState.Authenticated || myUserId == 0L) {
             onResult(Result.failure(IllegalStateException("Sign in to Telegram first.")))
-        } else {
-            onResult(Result.success(emptyList()))
+            return
+        }
+        // Vault storage is Saved Messages until a dedicated vault channel exists.
+        loadChatFilesById(active, myUserId, inVault = true, onResult)
+    }
+
+    override fun downloadFile(file: VaultFile, onResult: (Result<String>) -> Unit) {
+        val active = client
+        val fileId = file.fileId
+        if (active == null || authState !is AuthState.Authenticated || fileId == null) {
+            onResult(Result.failure(IllegalStateException("This file has no Telegram file id to download.")))
+            return
+        }
+        if (!file.localPath.isNullOrBlank()) {
+            onResult(Result.success("Already downloaded: ${file.localPath}"))
+            return
+        }
+        val request = TdApi.DownloadFile().apply {
+            this.fileId = fileId
+            priority = 16
+            offset = 0L
+            limit = 0L
+            synchronous = false
+        }
+        active.send(request) { result ->
+            mainHandler.post {
+                when (result) {
+                    is TdApi.File -> {
+                        val local = result.local
+                        if (local != null && local.isDownloadingCompleted && local.path.isNotBlank()) {
+                            onResult(Result.success("Downloaded to ${local.path}"))
+                        } else {
+                            onResult(Result.success("Download started for ${file.name}"))
+                        }
+                    }
+                    is TdApi.Error -> onResult(Result.failure(IllegalStateException(humanise(result.message))))
+                    else -> onResult(Result.failure(IllegalStateException("Unexpected download response.")))
+                }
+            }
+        }
+    }
+
+    override fun uploadToVault(localPath: String, fileName: String, onResult: (Result<String>) -> Unit) {
+        val active = client
+        if (active == null || authState !is AuthState.Authenticated || myUserId == 0L) {
+            onResult(Result.failure(IllegalStateException("Sign in to Telegram first.")))
+            return
+        }
+        val content = TdApi.InputMessageDocument().apply {
+            document = TdApi.InputFileLocal(localPath)
+            thumbnail = null
+            disableContentTypeDetection = false
+            caption = TdApi.FormattedText().apply {
+                text = ""
+                entities = emptyArray()
+            }
+        }
+        val request = TdApi.SendMessage().apply {
+            chatId = myUserId // Saved Messages
+            inputMessageContent = content
+        }
+        active.send(request) { result ->
+            mainHandler.post {
+                when (result) {
+                    is TdApi.Message ->
+                        onResult(Result.success("Uploading $fileName to Vault (Saved Messages)"))
+                    is TdApi.Error ->
+                        onResult(Result.failure(IllegalStateException(humanise(result.message))))
+                    else ->
+                        onResult(Result.failure(IllegalStateException("Unexpected upload response.")))
+                }
+            }
         }
     }
 

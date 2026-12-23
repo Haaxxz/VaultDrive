@@ -21,7 +21,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 @Composable fun IconBtn(icon: ImageVector, label: String, onClick: () -> Unit = {}, filled: Boolean = false) {
-    IconButton(onClick = onClick, modifier = Modifier.size(44.dp).clip(RoundedCornerShape(14.dp))
+    IconButton(onClick = onClick, modifier = Modifier.size(48.dp).clip(RoundedCornerShape(14.dp))
         .background(if (filled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface)
         .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(14.dp))) {
         Icon(icon, label, Modifier.size(22.dp), tint = if (filled) Color.White else MaterialTheme.colorScheme.onSurface)
@@ -58,7 +58,8 @@ import androidx.compose.ui.unit.sp
 }
 
 @Composable fun FileRow(file: VaultFile, selected: Boolean = false, selectionMode: Boolean = false,
-    onClick: () -> Unit = {}, onLongClick: () -> Unit = {}, onActions: () -> Unit = {}) {
+    onClick: () -> Unit = {}, onLongClick: () -> Unit = {}, onActions: () -> Unit = {},
+    onDownload: (() -> Unit)? = null) {
     PremiumCard(Modifier.fillMaxWidth(), onClick = onClick) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             if (selectionMode) {
@@ -76,7 +77,16 @@ import androidx.compose.ui.unit.sp
                     if (file.encrypted) Badge("Encrypted", AccentViolet)
                 }
             }
-            IconButton(onClick = onActions, modifier = Modifier.size(44.dp)) { Icon(Icons.Default.MoreVert, "File actions", Modifier.size(22.dp)) }
+            if (onDownload != null) {
+                IconButton(onClick = onDownload, modifier = Modifier.size(48.dp)) {
+                    Icon(
+                        if (file.offline) Icons.Default.DownloadDone else Icons.Default.Download,
+                        if (file.offline) "Downloaded" else "Download ${file.name}",
+                        Modifier.size(22.dp), tint = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+            IconButton(onClick = onActions, modifier = Modifier.size(48.dp)) { Icon(Icons.Default.MoreVert, "File actions", Modifier.size(22.dp)) }
         }
     }
 }
@@ -118,5 +128,41 @@ import androidx.compose.ui.unit.sp
                 }
             }
         }
+    }
+}
+
+
+@Composable fun FileTile(file: VaultFile, modifier: Modifier = Modifier,
+    onClick: () -> Unit = {}, onDownload: (() -> Unit)? = null) {
+    PremiumCard(modifier.height(148.dp), onClick = onClick) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+            FileIcon(file.kind)
+            Spacer(Modifier.weight(1f))
+            if (onDownload != null) {
+                IconButton(onClick = onDownload, modifier = Modifier.size(48.dp)) {
+                    Icon(
+                        if (file.offline) Icons.Default.DownloadDone else Icons.Default.Download,
+                        if (file.offline) "Downloaded" else "Download ${file.name}",
+                        Modifier.size(22.dp), tint = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        Text(file.name, style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Text("${file.size} · ${file.meta}", style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (file.inVault) { Spacer(Modifier.height(6.dp)); Badge("In Vault ✓", SuccessGreen) }
+    }
+}
+
+@Composable fun FolderTile(folder: VaultFolderItem, modifier: Modifier = Modifier, onClick: () -> Unit = {}) {
+    PremiumCard(modifier.height(118.dp), onClick = onClick) {
+        Box(Modifier.size(40.dp).clip(RoundedCornerShape(13.dp)).background(AccentBlue.copy(alpha = .14f)), contentAlignment = Alignment.Center) {
+            Icon(Icons.Default.Folder, "Folder ${folder.name}", Modifier.size(22.dp), tint = AccentBlue)
+        }
+        Spacer(Modifier.height(12.dp))
+        Text(folder.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text("Vault folder", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }

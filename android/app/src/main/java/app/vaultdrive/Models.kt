@@ -21,8 +21,14 @@ data class VaultFile(
     val meta: String, val dateGroup: String = "Today",
     val inVault: Boolean = false, val offline: Boolean = false,
     val encrypted: Boolean = false, val owned: Boolean = false,
-    val source: String = ""
+    val source: String = "",
+    val sizeBytes: Long = 0L, val dateEpochSec: Long = 0L,
+    val chatId: Long? = null, val messageId: Long? = null,
+    val fileId: Int? = null, val localPath: String? = null,
+    val mimeType: String = ""
 )
+
+data class VaultFolderItem(val name: String, val createdEpochSec: Long)
 
 data class ChatFolder(
     val id: String, val name: String, val initials: String, val type: String,

@@ -35,6 +35,10 @@ interface TelegramClient {
     fun loadChatFiles(chatId: String, onResult: (Result<List<VaultFile>>) -> Unit)
     fun loadVaultFiles(onResult: (Result<List<VaultFile>>) -> Unit)
     fun loadTransfers(onResult: (Result<List<TransferItem>>) -> Unit)
+    /** Starts a TDLib download; result is a human status (started / local path). */
+    fun downloadFile(file: VaultFile, onResult: (Result<String>) -> Unit)
+    /** Uploads a local file into the Vault (Saved Messages) via TDLib SendMessage. */
+    fun uploadToVault(localPath: String, fileName: String, onResult: (Result<String>) -> Unit)
 }
 
 /**
@@ -75,4 +79,6 @@ class StubTelegramClient : TelegramClient {
     override fun loadChatFiles(chatId: String, onResult: (Result<List<VaultFile>>) -> Unit) = unavailable(onResult)
     override fun loadVaultFiles(onResult: (Result<List<VaultFile>>) -> Unit) = unavailable(onResult)
     override fun loadTransfers(onResult: (Result<List<TransferItem>>) -> Unit) = unavailable(onResult)
+    override fun downloadFile(file: VaultFile, onResult: (Result<String>) -> Unit) = unavailable(onResult)
+    override fun uploadToVault(localPath: String, fileName: String, onResult: (Result<String>) -> Unit) = unavailable(onResult)
 }
