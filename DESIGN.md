@@ -64,7 +64,7 @@ Persistence requires the vault copy to finish before source deletion or expiry. 
 
 ## Local upload and backup (added 23 Dec 2026)
 
-- Upload local files from the phone into VaultDrive folders, like Orbit: file picker, share sheet in, drag/drop where supported, multi-select, folder upload.
+- Upload local files from the phone into VaultDrive folders: file picker, share sheet in, drag/drop where supported, multi-select, folder upload.
 - Local-first option: files can live in a local vault on device, then back up to the private Telegram vault channel when the user chooses (manual or scheduled, Wi-Fi only option).
 - Optional client-side encryption before upload (XChaCha20-Poly1305 class), recovery phrase/key held by user; encrypted files show a lock badge and preview only after local decrypt.
 - Same transfer queue: pause/resume, parallel parts, speed/ETA, dedupe by hash, resumable across app kill.

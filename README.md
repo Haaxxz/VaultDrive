@@ -1,6 +1,6 @@
 # VaultDrive
 
-VaultDrive is an Orbit-style encrypted local vault with local upload and Telegram-channel backup, plus a live view of files from your active Telegram chats organised as folders.
+VaultDrive is an encrypted local vault with local upload and Telegram-channel backup, plus a live view of files from your active Telegram chats organised as folders.
 
 Fresh native Telegram vault app for Android and iOS.
 
