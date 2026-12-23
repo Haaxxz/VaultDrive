@@ -349,7 +349,9 @@ class TdlibTelegramClient(context: Context) : TelegramClient {
             badge = unreadCount,
             pinned = pinned,
             archived = false,
-            colour = chatColour(id)
+            colour = chatColour(id),
+            // ChatPhotoInfo.minithumbnail: tiny blurred JPEG, no download needed.
+            thumbnail = photo?.minithumbnail?.data?.takeIf { it.isNotEmpty() }
         )
     }
 
@@ -502,7 +504,8 @@ class TdlibTelegramClient(context: Context) : TelegramClient {
 
     private fun TdApi.Message.toVaultFile(inVault: Boolean): VaultFile? {
         val date = date.toLong()
-        fun build(name: String, kind: FileKind, file: TdApi.File, mime: String): VaultFile {
+        fun build(name: String, kind: FileKind, file: TdApi.File, mime: String,
+                  thumbnail: ByteArray? = null): VaultFile {
             val bytes = maxOf(file.size, file.expectedSize)
             val local = file.local?.takeIf { it.isDownloadingCompleted && it.path.isNotBlank() }?.path
             return VaultFile(
@@ -522,35 +525,57 @@ class TdlibTelegramClient(context: Context) : TelegramClient {
                 messageId = id,
                 fileId = file.id,
                 localPath = local,
-                mimeType = mime
+                mimeType = mime,
+                thumbnail = thumbnail
             )
         }
         return when (val content = content) {
             is TdApi.MessageDocument -> content.document.let { doc ->
-                build(doc.fileName, kindFor(doc.fileName, doc.mimeType), doc.document, doc.mimeType)
+                build(doc.fileName, kindFor(doc.fileName, doc.mimeType), doc.document, doc.mimeType,
+                    thumbBytes(doc.minithumbnail, doc.thumbnail))
             }
             is TdApi.MessageVideo -> content.video.let { video ->
-                build(video.fileName.ifBlank { "Video ${video.video.id}.mp4" }, FileKind.Video, video.video, video.mimeType)
+                build(video.fileName.ifBlank { "Video ${video.video.id}.mp4" }, FileKind.Video, video.video, video.mimeType,
+                    thumbBytes(video.minithumbnail, video.thumbnail))
             }
             is TdApi.MessageAnimation -> content.animation.let { anim ->
-                build(anim.fileName.ifBlank { "Animation ${anim.animation.id}.mp4" }, FileKind.Video, anim.animation, anim.mimeType)
+                build(anim.fileName.ifBlank { "Animation ${anim.animation.id}.mp4" }, FileKind.Video, anim.animation, anim.mimeType,
+                    thumbBytes(anim.minithumbnail, anim.thumbnail))
             }
             is TdApi.MessagePhoto -> content.photo.sizes.maxByOrNull { it.photo.size }?.let { size ->
-                build("Photo ${size.photo.id}.jpg", FileKind.Photo, size.photo, "image/jpeg")
+                build("Photo ${size.photo.id}.jpg", FileKind.Photo, size.photo, "image/jpeg",
+                    thumbBytes(content.photo.minithumbnail, null))
             }
             is TdApi.MessageAudio -> content.audio.let { audio ->
                 val label = listOf(audio.performer, audio.title).filter { it.isNotBlank() }
                     .joinToString(" - ").ifBlank { audio.fileName }
-                build(label, FileKind.Audio, audio.audio, audio.mimeType)
+                build(label, FileKind.Audio, audio.audio, audio.mimeType,
+                    thumbBytes(audio.albumCoverMinithumbnail, audio.albumCoverThumbnail))
             }
             is TdApi.MessageVoiceNote -> content.voiceNote.let { voice ->
                 build("Voice note ${voice.voice.id}.ogg", FileKind.Audio, voice.voice, voice.mimeType)
             }
             is TdApi.MessageVideoNote -> content.videoNote.let { note ->
-                build("Video note ${note.video.id}.mp4", FileKind.Video, note.video, "video/mp4")
+                build("Video note ${note.video.id}.mp4", FileKind.Video, note.video, "video/mp4",
+                    thumbBytes(note.minithumbnail, note.thumbnail))
             }
             else -> null
         }
+    }
+
+    /**
+     * Preview bytes without a download: prefer an already-downloaded
+     * thumbnail file (sharper), else the embedded minithumbnail JPEG.
+     */
+    private fun thumbBytes(mini: TdApi.Minithumbnail?, thumb: TdApi.Thumbnail?): ByteArray? {
+        val local = thumb?.file?.local
+        if (local != null && local.isDownloadingCompleted && local.path.isNotBlank()) {
+            runCatching {
+                val file = File(local.path)
+                if (file.length() in 1..512 * 1024) return file.readBytes()
+            }
+        }
+        return mini?.data?.takeIf { it.isNotEmpty() }
     }
 
     private fun kindFor(name: String, mime: String): FileKind {

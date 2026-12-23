@@ -4,9 +4,11 @@ import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -85,30 +87,135 @@ private fun <T> LoadContent(
     }
 }
 
+private data class CategoryStat(val label: String, val kind: FileKind?, val icon: androidx.compose.ui.graphics.vector.ImageVector,
+    val tint: Color, val count: Int, val bytes: Long)
+
+private fun categoryStats(files: List<VaultFile>): List<CategoryStat> {
+    fun stat(label: String, kind: FileKind?, kinds: Set<FileKind>): CategoryStat {
+        val matched = files.filter { it.kind in kinds }
+        val base = kind ?: FileKind.Document
+        return CategoryStat(label, kind, base.icon, base.tint, matched.size, matched.sumOf { it.sizeBytes })
+    }
+    return listOf(
+        stat("Videos", FileKind.Video, setOf(FileKind.Video)),
+        stat("Photos", FileKind.Photo, setOf(FileKind.Photo)),
+        stat("Audio", FileKind.Audio, setOf(FileKind.Audio)),
+        stat("Documents", FileKind.Document, setOf(FileKind.Document, FileKind.Pdf)),
+        stat("Archives", FileKind.Archive, setOf(FileKind.Archive)),
+        stat("Other", null, setOf(FileKind.App, FileKind.Link))
+    )
+}
+
 @Composable
-fun HomeScreen(client: TelegramClient, user: TelegramUser, dark: Boolean, toggleDark: () -> Unit) {
+fun HomeScreen(client: TelegramClient, user: TelegramUser, dark: Boolean, toggleDark: () -> Unit,
+    onOpenFiles: (FileKind?) -> Unit = {}, onSearch: () -> Unit = {}) {
     val files = rememberLoad("home-files") { client.loadVaultFiles(it) }
+    val loaded = (files as? LoadState.Ready)?.value ?: emptyList()
+    val totalBytes = loaded.sumOf { it.sizeBytes }
+    val recent = loaded.sortedByDescending { it.dateEpochSec }.take(12)
     ScreenScaffold("Vault", "Signed in as ${user.displayName}") {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            PremiumCard(Modifier.weight(1f)) {
-                Box(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
-                        .background(Brush.linearGradient(listOf(AccentBlue, AccentViolet)))
-                        .padding(18.dp)
-                ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("TELEGRAM VAULT", color = Color.White.copy(alpha = .75f), style = MaterialTheme.typography.bodySmall)
-                        Text("Your files, organised", color = Color.White, style = MaterialTheme.typography.titleMedium)
-                        Text("Storage totals appear after Telegram indexing.", color = Color.White.copy(alpha = .85f), style = MaterialTheme.typography.bodySmall)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                Modifier.weight(1f).height(52.dp).clip(RoundedCornerShape(16.dp))
+                    .background(MaterialTheme.colorScheme.surface)
+                    .clickable { onSearch() }.padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Icon(Icons.Default.Search, "Search files", Modifier.size(22.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("Search your Vault", style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            IconBtn(if (dark) Icons.Default.LightMode else Icons.Default.DarkMode, "Appearance", toggleDark)
+        }
+        // Storage hero: real totals from loaded vault files, fixed height.
+        Box(
+            Modifier.fillMaxWidth().height(148.dp).clip(RoundedCornerShape(24.dp))
+                .background(Brush.linearGradient(listOf(AccentBlue, AccentViolet)))
+                .padding(20.dp)
+        ) {
+            Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceBetween) {
+                Row(verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Default.CloudDone, null, Modifier.size(20.dp), tint = Color.White)
+                    Text("TELEGRAM VAULT", color = Color.White.copy(alpha = .8f),
+                        style = MaterialTheme.typography.bodySmall)
+                    Spacer(Modifier.weight(1f))
+                    if (files is LoadState.Ready) Badge("${loaded.size} files", Color.White)
+                }
+                when (files) {
+                    LoadState.Loading -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Box(Modifier.fillMaxWidth(.45f).height(30.dp).clip(RoundedCornerShape(8.dp))
+                            .background(Color.White.copy(alpha = .35f)))
+                        Box(Modifier.fillMaxWidth(.65f).height(13.dp).clip(RoundedCornerShape(7.dp))
+                            .background(Color.White.copy(alpha = .25f)))
+                    }
+                    is LoadState.Failed -> Text("Vault totals unavailable — ${files.message}",
+                        color = Color.White, style = MaterialTheme.typography.bodyMedium)
+                    is LoadState.Ready -> Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(formatUploadSize(totalBytes), color = Color.White,
+                            style = MaterialTheme.typography.headlineLarge)
+                        Text(
+                            if (loaded.isEmpty()) "Upload or copy files from Telegram chats to fill your Vault"
+                            else "in ${loaded.size} file${if (loaded.size == 1) "" else "s"} · organised by you, stored in Telegram",
+                            color = Color.White.copy(alpha = .88f),
+                            style = MaterialTheme.typography.bodySmall)
                     }
                 }
             }
-            Spacer(Modifier.width(12.dp))
-            IconBtn(if (dark) Icons.Default.LightMode else Icons.Default.DarkMode, "Appearance", toggleDark)
+        }
+        SectionTitle("Categories")
+        if (files is LoadState.Loading) {
+            SkeletonRows()
+        } else {
+            categoryStats(loaded).chunked(2).forEach { row ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    row.forEach { stat ->
+                        PremiumCard(Modifier.weight(1f).height(112.dp),
+                            onClick = { onOpenFiles(stat.kind) }) {
+                            Box(Modifier.size(40.dp).clip(RoundedCornerShape(13.dp))
+                                .background(stat.tint.copy(alpha = .14f)),
+                                contentAlignment = Alignment.Center) {
+                                Icon(stat.icon, stat.label, Modifier.size(22.dp), tint = stat.tint)
+                            }
+                            Spacer(Modifier.height(10.dp))
+                            Text(stat.label, style = MaterialTheme.typography.bodyLarge,
+                                maxLines = 1)
+                            Text("${stat.count} · ${formatUploadSize(stat.bytes)}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                        }
+                    }
+                    if (row.size == 1) Spacer(Modifier.weight(1f))
+                }
+            }
         }
         SectionTitle("Recent in Vault")
-        LoadContent(files, Icons.Default.FolderOpen, "Vault is empty", "Copy files from Telegram chats and they will appear here.", { it.isEmpty() }) { list ->
-            list.forEach { FileRow(it) }
+        when {
+            files is LoadState.Loading -> SkeletonRows()
+            files is LoadState.Failed ->
+                StateCard(Icons.Default.CloudOff, "Telegram data unavailable", files.message)
+            recent.isEmpty() ->
+                StateCard(Icons.Default.FolderOpen, "Vault is empty",
+                    "Upload local files or copy from Telegram chats and they will appear here.",
+                    action = "Open Files", onAction = { onOpenFiles(null) })
+            else -> LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp),
+                contentPadding = PaddingValues(end = 4.dp)) {
+                items(recent, key = { it.id }) { file ->
+                    PremiumCard(Modifier.width(148.dp).height(168.dp),
+                        onClick = { onOpenFiles(file.kind) }) {
+                        ThumbTile(file, Modifier.fillMaxWidth().height(84.dp), corner = 14)
+                        Spacer(Modifier.height(10.dp))
+                        Text(file.name, style = MaterialTheme.typography.bodyLarge,
+                            maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                        Text("${file.size} · ${file.meta}", style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                    }
+                }
+            }
         }
     }
 }
@@ -386,14 +493,14 @@ private fun FileListOrGrid(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun FilesScreen(client: TelegramClient) {
+fun FilesScreen(client: TelegramClient, searchInitiallyOpen: Boolean = false, initialKind: FileKind? = null) {
     val context = LocalContext.current
     val store = remember { VaultStore(context.applicationContext) }
     var segment by remember { mutableIntStateOf(0) }
     var openChat by remember { mutableStateOf<ChatFolder?>(null) }
-    var searchOpen by remember { mutableStateOf(false) }
+    var searchOpen by remember(searchInitiallyOpen) { mutableStateOf(searchInitiallyOpen) }
     var query by remember { mutableStateOf("") }
-    var kindFilter by remember { mutableStateOf<FileKind?>(null) }
+    var kindFilter by remember(initialKind) { mutableStateOf(initialKind) }
     var grid by remember { mutableStateOf(store.gridMode) }
     var sort by remember {
         mutableStateOf(runCatching { SortKey.valueOf(store.sortKey) }.getOrDefault(SortKey.DateDesc))
@@ -653,11 +760,7 @@ fun FilesScreen(client: TelegramClient) {
                                 items(shownChats, key = { it.id }) { chat ->
                                     PremiumCard(Modifier.fillMaxWidth().height(148.dp),
                                         onClick = { openChat = chat; query = "" }) {
-                                        Box(Modifier.size(48.dp).clip(RoundedCornerShape(16.dp))
-                                            .background(chat.colour), contentAlignment = Alignment.Center) {
-                                            Text(chat.initials, color = Color.White,
-                                                style = MaterialTheme.typography.bodyLarge)
-                                        }
+                                        ChatAvatar(chat, 52)
                                         Spacer(Modifier.height(10.dp))
                                         Text(chat.name, style = MaterialTheme.typography.bodyLarge,
                                             maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
@@ -675,11 +778,7 @@ fun FilesScreen(client: TelegramClient) {
                                         onClick = { openChat = chat; query = "" }) {
                                         Row(verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                            Box(Modifier.size(48.dp).clip(RoundedCornerShape(16.dp))
-                                                .background(chat.colour), contentAlignment = Alignment.Center) {
-                                                Text(chat.initials, color = Color.White,
-                                                    style = MaterialTheme.typography.bodyLarge)
-                                            }
+                                            ChatAvatar(chat, 52)
                                             Column(Modifier.weight(1f)) {
                                                 Text(chat.name, style = MaterialTheme.typography.bodyLarge)
                                                 Text(chat.type, style = MaterialTheme.typography.bodySmall,

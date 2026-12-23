@@ -1,5 +1,9 @@
 package app.vaultdrive
 
+import android.graphics.BitmapFactory
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -10,10 +14,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -51,6 +58,68 @@ import androidx.compose.ui.unit.sp
     }
 }
 
+
+/**
+ * Fixed-geometry thumbnail: decoded minithumbnail crossfades over the tinted
+ * icon fallback, so rows/tiles never change size when a preview appears.
+ */
+@Composable
+fun ThumbTile(file: VaultFile, modifier: Modifier = Modifier, corner: Int = 14) {
+    val bitmap = remember(file.id, file.thumbnail?.contentHashCode()) {
+        file.thumbnail?.let { bytes ->
+            runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size) }.getOrNull()
+        }
+    }
+    Box(
+        modifier.clip(RoundedCornerShape(corner.dp))
+            .background(file.kind.tint.copy(alpha = .14f)),
+        contentAlignment = Alignment.Center
+    ) {
+        Crossfade(targetState = bitmap, animationSpec = tween(220), label = "thumb") { bmp ->
+            if (bmp != null) {
+                Image(bmp.asImageBitmap(), file.name, Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Crop)
+            } else {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Icon(file.kind.icon, file.kind.label, Modifier.size(24.dp), tint = file.kind.tint)
+                }
+            }
+        }
+        if (bitmap != null && file.kind == FileKind.Video) {
+            Box(Modifier.align(Alignment.Center).size(26.dp).clip(CircleShape)
+                .background(Color.Black.copy(alpha = .45f)), contentAlignment = Alignment.Center) {
+                Icon(Icons.Default.PlayArrow, "Video", Modifier.size(16.dp), tint = Color.White)
+            }
+        }
+    }
+}
+
+/** Chat avatar: photo minithumbnail when present, coloured initials otherwise. */
+@Composable
+fun ChatAvatar(chat: ChatFolder, size: Int = 52) {
+    val bitmap = remember(chat.id, chat.thumbnail?.contentHashCode()) {
+        chat.thumbnail?.let { bytes ->
+            runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size) }.getOrNull()
+        }
+    }
+    Box(
+        Modifier.size(size.dp).clip(RoundedCornerShape(16.dp)).background(chat.colour),
+        contentAlignment = Alignment.Center
+    ) {
+        Crossfade(targetState = bitmap, animationSpec = tween(220), label = "avatar") { bmp ->
+            if (bmp != null) {
+                Image(bmp.asImageBitmap(), chat.name, Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Crop)
+            } else {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text(chat.initials, color = Color.White,
+                        style = MaterialTheme.typography.bodyLarge)
+                }
+            }
+        }
+    }
+}
+
 @Composable fun Badge(text: String, colour: Color) {
     Surface(shape = RoundedCornerShape(999.dp), color = colour.copy(alpha = .14f)) {
         Text(text, Modifier.padding(horizontal = 8.dp, vertical = 3.dp), fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = colour)
@@ -67,7 +136,7 @@ import androidx.compose.ui.unit.sp
                     if (selected) Icon(Icons.Default.Check, "Selected", Modifier.size(17.dp), tint = Color.White)
                 }
             }
-            FileIcon(file.kind)
+            ThumbTile(file, Modifier.size(52.dp))
             Column(Modifier.weight(1f)) {
                 Text(file.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text("${file.size} · ${file.meta}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -134,17 +203,21 @@ import androidx.compose.ui.unit.sp
 
 @Composable fun FileTile(file: VaultFile, modifier: Modifier = Modifier,
     onClick: () -> Unit = {}, onDownload: (() -> Unit)? = null) {
-    PremiumCard(modifier.height(148.dp), onClick = onClick) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
-            FileIcon(file.kind)
-            Spacer(Modifier.weight(1f))
+    PremiumCard(modifier.height(176.dp), onClick = onClick) {
+        Box(Modifier.fillMaxWidth()) {
+            ThumbTile(file, Modifier.fillMaxWidth().height(84.dp), corner = 14)
             if (onDownload != null) {
-                IconButton(onClick = onDownload, modifier = Modifier.size(48.dp)) {
-                    Icon(
-                        if (file.offline) Icons.Default.DownloadDone else Icons.Default.Download,
-                        if (file.offline) "Downloaded" else "Download ${file.name}",
-                        Modifier.size(22.dp), tint = MaterialTheme.colorScheme.primary
-                    )
+                IconButton(onClick = onDownload,
+                    modifier = Modifier.align(Alignment.TopEnd).size(48.dp)) {
+                    Box(Modifier.size(34.dp).clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.surface.copy(alpha = .92f)),
+                        contentAlignment = Alignment.Center) {
+                        Icon(
+                            if (file.offline) Icons.Default.DownloadDone else Icons.Default.Download,
+                            if (file.offline) "Downloaded" else "Download ${file.name}",
+                            Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
                 }
             }
         }

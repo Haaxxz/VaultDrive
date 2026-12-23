@@ -29,6 +29,8 @@ fun VaultDriveApp() {
     var authState by remember { mutableStateOf<AuthState>(AuthState.Loading) }
     var dark by remember { mutableStateOf(false) }
     var tab by remember { mutableIntStateOf(0) }
+    var filesSearchOpen by remember { mutableStateOf(false) }
+    var filesKind by remember { mutableStateOf<FileKind?>(null) }
     val savedCredentials = remember { credentialStore.load() }
 
     DisposableEffect(client) {
@@ -84,8 +86,14 @@ fun VaultDriveApp() {
         ) { padding ->
             Box(Modifier.padding(padding)) {
                 when (tab) {
-                    0 -> HomeScreen(client, authenticated.user, dark) { dark = !dark }
-                    1 -> FilesScreen(client)
+                    0 -> HomeScreen(client, authenticated.user, dark, { dark = !dark },
+                        onOpenFiles = { kind ->
+                            filesKind = kind; filesSearchOpen = false; tab = 1
+                        },
+                        onSearch = {
+                            filesKind = null; filesSearchOpen = true; tab = 1
+                        })
+                    1 -> FilesScreen(client, filesSearchOpen, filesKind)
                     2 -> GalleryScreen(client)
                     3 -> TransfersScreen(client)
                     else -> SettingsScreen(authenticated.user, dark, { dark = !dark }) {

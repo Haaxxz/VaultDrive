@@ -25,7 +25,9 @@ data class VaultFile(
     val sizeBytes: Long = 0L, val dateEpochSec: Long = 0L,
     val chatId: Long? = null, val messageId: Long? = null,
     val fileId: Int? = null, val localPath: String? = null,
-    val mimeType: String = ""
+    val mimeType: String = "",
+    /** TDLib minithumbnail JPEG bytes (blurred preview), null when unavailable. */
+    val thumbnail: ByteArray? = null
 )
 
 /** One page of chat files; [hasMore] means older files remain to page in. */
@@ -36,7 +38,9 @@ data class VaultFolderItem(val name: String, val createdEpochSec: Long)
 data class ChatFolder(
     val id: String, val name: String, val initials: String, val type: String,
     val files: Int, val size: String, val last: String, val badge: Int = 0,
-    val pinned: Boolean = false, val archived: Boolean = false, val colour: Color
+    val pinned: Boolean = false, val archived: Boolean = false, val colour: Color,
+    /** Chat photo minithumbnail JPEG bytes, null when the chat has no photo. */
+    val thumbnail: ByteArray? = null
 )
 
 enum class TransferState { Running, Paused, Queued, Failed, Done }
