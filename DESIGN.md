@@ -61,3 +61,11 @@ Icons: copy to vault is vault icon, reference is link icon, move is arrow into f
 ## Protected or expiring source files
 Forward disabled files cannot be server side copied. A client or relay must fetch the bytes and upload them to Vault. Phone local storage can be avoided by streaming through shxx or a trusted relay with temporary staging, then deleting staging after verified upload.
 Persistence requires the vault copy to finish before source deletion or expiry. Reference shortcuts do not persist. Self destructing secret media is treated separately and not promised as copyable.
+
+## Local upload and backup (added 23 Dec 2026)
+
+- Upload local files from the phone into VaultDrive folders, like Orbit: file picker, share sheet in, drag/drop where supported, multi-select, folder upload.
+- Local-first option: files can live in a local vault on device, then back up to the private Telegram vault channel when the user chooses (manual or scheduled, Wi-Fi only option).
+- Optional client-side encryption before upload (XChaCha20-Poly1305 class), recovery phrase/key held by user; encrypted files show a lock badge and preview only after local decrypt.
+- Same transfer queue: pause/resume, parallel parts, speed/ETA, dedupe by hash, resumable across app kill.
+- Uploaded files appear in Vault folders alongside copied/referenced Telegram files, with provenance badge: Uploaded / Local only / Backed up / Encrypted.
