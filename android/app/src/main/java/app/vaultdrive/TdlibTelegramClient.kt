@@ -21,6 +21,8 @@ import java.util.concurrent.atomic.AtomicInteger
  */
 class TdlibTelegramClient(context: Context) : TelegramClient {
 
+    private companion object { const val PAGE_SIZE = 50 }
+
     private val appContext = context.applicationContext
     private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -359,68 +361,138 @@ class TdlibTelegramClient(context: Context) : TelegramClient {
         return palette[((id % palette.size) + palette.size).toInt() % palette.size]
     }
 
-    override fun loadChatFiles(chatId: String, onResult: (Result<List<VaultFile>>) -> Unit) {
+    // ---- Chat file pagination ---------------------------------------------
+    // One cursor per SearchChatMessages filter: the oldest message id seen
+    // for that filter. Next page passes it as fromMessageId; boundary
+    // duplicates are dropped via the seen set. A filter is exhausted when a
+    // page returns fewer than PAGE_SIZE messages or stops advancing.
+
+    private class ChatPagingState(filterCount: Int) {
+        val cursors = LongArray(filterCount) // 0 = start from newest
+        val exhausted = BooleanArray(filterCount)
+        val seenMessageIds = mutableSetOf<Long>()
+        var inFlight = false
+        val hasMore: Boolean get() = exhausted.any { !it }
+    }
+
+    private val pagingStates = mutableMapOf<Long, ChatPagingState>()
+
+    private fun mediaFilters(): List<TdApi.SearchMessagesFilter> = listOf(
+        TdApi.SearchMessagesFilterDocument(),
+        TdApi.SearchMessagesFilterVideo(),
+        TdApi.SearchMessagesFilterPhoto(),
+        TdApi.SearchMessagesFilterAudio(),
+        TdApi.SearchMessagesFilterAnimation()
+    )
+
+    override fun loadChatFiles(chatId: String, onResult: (Result<ChatFilesPage>) -> Unit) {
         val active = client
         val id = chatId.toLongOrNull()
         if (active == null || authState !is AuthState.Authenticated || id == null) {
             onResult(Result.failure(IllegalStateException("Sign in to Telegram first.")))
             return
         }
-        loadChatFilesById(active, id, inVault = id == myUserId, onResult)
+        val state = ChatPagingState(mediaFilters().size)
+        synchronized(pagingStates) { pagingStates[id] = state }
+        fetchChatFilesPage(active, id, inVault = id == myUserId, state, onResult)
+    }
+
+    override fun loadMoreChatFiles(chatId: String, onResult: (Result<ChatFilesPage>) -> Unit) {
+        val active = client
+        val id = chatId.toLongOrNull()
+        if (active == null || authState !is AuthState.Authenticated || id == null) {
+            onResult(Result.failure(IllegalStateException("Sign in to Telegram first.")))
+            return
+        }
+        val state = synchronized(pagingStates) {
+            pagingStates.getOrPut(id) { ChatPagingState(mediaFilters().size) }
+        }
+        if (!state.hasMore) {
+            onResult(Result.success(ChatFilesPage(emptyList(), hasMore = false)))
+            return
+        }
+        fetchChatFilesPage(active, id, inVault = id == myUserId, state, onResult)
     }
 
     /**
-     * Real per-chat files via TDLib SearchChatMessages, one query per media
-     * filter (document/video/photo/audio/animation), 100 messages each,
-     * deduped by message id, newest first. Field assignment is used instead
-     * of constructors so generated-API arity changes cannot break the build.
+     * One page via TDLib SearchChatMessages, PAGE_SIZE messages per media
+     * filter from each filter's cursor, deduped by message id, newest first.
+     * Field assignment is used instead of constructors so generated-API
+     * arity changes cannot break the build.
      */
-    private fun loadChatFilesById(
-        active: Client, chatId: Long, inVault: Boolean,
-        onResult: (Result<List<VaultFile>>) -> Unit
+    private fun fetchChatFilesPage(
+        active: Client, chatId: Long, inVault: Boolean, state: ChatPagingState,
+        onResult: (Result<ChatFilesPage>) -> Unit
     ) {
-        val filters: List<TdApi.SearchMessagesFilter> = listOf(
-            TdApi.SearchMessagesFilterDocument(),
-            TdApi.SearchMessagesFilterVideo(),
-            TdApi.SearchMessagesFilterPhoto(),
-            TdApi.SearchMessagesFilterAudio(),
-            TdApi.SearchMessagesFilterAnimation()
-        )
+        synchronized(state) {
+            if (state.inFlight) {
+                // UI guards this too; report "more may exist" without a fetch.
+                mainHandler.post { onResult(Result.success(ChatFilesPage(emptyList(), state.hasMore))) }
+                return
+            }
+            state.inFlight = true
+        }
+        val filters = mediaFilters()
+        val activeIndexes = filters.indices.filter { !state.exhausted[it] }
+        if (activeIndexes.isEmpty()) {
+            synchronized(state) { state.inFlight = false }
+            mainHandler.post { onResult(Result.success(ChatFilesPage(emptyList(), hasMore = false))) }
+            return
+        }
         val collected = mutableListOf<VaultFile>()
-        val seen = mutableSetOf<Long>()
-        val remaining = AtomicInteger(filters.size)
+        val remaining = AtomicInteger(activeIndexes.size)
         var firstError: String? = null
-        filters.forEach { filter ->
+        activeIndexes.forEach { index ->
             val request = TdApi.SearchChatMessages().apply {
                 this.chatId = chatId
                 query = ""
                 senderId = null
-                fromMessageId = 0L
+                fromMessageId = state.cursors[index]
                 offset = 0
-                limit = 100
-                this.filter = filter
+                limit = PAGE_SIZE
+                filter = filters[index]
             }
             active.send(request) { result ->
-                synchronized(collected) {
+                synchronized(state) {
                     when (result) {
-                        is TdApi.FoundChatMessages -> result.messages.forEach { message ->
-                            if (seen.add(message.id)) {
-                                message.toVaultFile(inVault)?.let { collected.add(it) }
+                        is TdApi.FoundChatMessages -> {
+                            val messages = result.messages
+                            if (messages.isNotEmpty()) {
+                                val oldest = messages.minOf { it.id }
+                                if (oldest == state.cursors[index]) {
+                                    state.exhausted[index] = true // cursor not advancing
+                                } else {
+                                    state.cursors[index] = oldest
+                                }
+                            }
+                            if (messages.size < PAGE_SIZE) state.exhausted[index] = true
+                            messages.forEach { message ->
+                                if (state.seenMessageIds.add(message.id)) {
+                                    message.toVaultFile(inVault)?.let { collected.add(it) }
+                                }
                             }
                         }
-                        is TdApi.Error -> if (firstError == null) firstError = humanise(result.message)
-                        else -> if (firstError == null) firstError = "Unexpected Telegram search response."
+                        is TdApi.Error -> {
+                            state.exhausted[index] = true
+                            if (firstError == null) firstError = humanise(result.message)
+                        }
+                        else -> {
+                            state.exhausted[index] = true
+                            if (firstError == null) firstError = "Unexpected Telegram search response."
+                        }
                     }
                 }
                 if (remaining.decrementAndGet() == 0) {
-                    val sorted = synchronized(collected) {
+                    val sorted = synchronized(state) {
+                        state.inFlight = false
                         collected.sortedByDescending { it.dateEpochSec }
                     }
+                    val error = firstError
                     mainHandler.post {
-                        if (sorted.isEmpty() && firstError != null) {
-                            onResult(Result.failure(IllegalStateException(firstError)))
+                        if (sorted.isEmpty() && error != null && !state.hasMore) {
+                            onResult(Result.failure(IllegalStateException(error)))
                         } else {
-                            onResult(Result.success(sorted))
+                            onResult(Result.success(ChatFilesPage(sorted, state.hasMore)))
                         }
                     }
                 }
@@ -515,7 +587,11 @@ class TdlibTelegramClient(context: Context) : TelegramClient {
             return
         }
         // Vault storage is Saved Messages until a dedicated vault channel exists.
-        loadChatFilesById(active, myUserId, inVault = true, onResult)
+        // First page only here; chat-detail pagination covers deep history.
+        fetchChatFilesPage(active, myUserId, inVault = true,
+            ChatPagingState(mediaFilters().size)) { result ->
+            onResult(result.map { it.files })
+        }
     }
 
     override fun downloadFile(file: VaultFile, onResult: (Result<String>) -> Unit) {

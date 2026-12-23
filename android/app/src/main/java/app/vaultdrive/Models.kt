@@ -28,6 +28,9 @@ data class VaultFile(
     val mimeType: String = ""
 )
 
+/** One page of chat files; [hasMore] means older files remain to page in. */
+data class ChatFilesPage(val files: List<VaultFile>, val hasMore: Boolean)
+
 data class VaultFolderItem(val name: String, val createdEpochSec: Long)
 
 data class ChatFolder(

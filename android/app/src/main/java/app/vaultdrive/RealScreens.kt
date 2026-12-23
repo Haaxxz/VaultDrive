@@ -7,9 +7,12 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -22,6 +25,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 
@@ -236,15 +242,87 @@ private fun FilterChips(selected: FileKind?, onSelect: (FileKind?) -> Unit) {
 }
 
 @Composable
+private fun PaginationFooter(loadingMore: Boolean, hasMore: Boolean, loadedCount: Int, onLoadMore: () -> Unit) {
+    Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
+        when {
+            loadingMore -> Row(verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.5.dp)
+                Text("Loading older files…", style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            hasMore -> TextButton(onClick = onLoadMore, modifier = Modifier.height(48.dp)) {
+                Icon(Icons.Default.KeyboardArrowDown, null, Modifier.size(22.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Swipe up or tap for older files")
+            }
+            loadedCount > 0 -> Row(verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(Icons.Default.CheckCircle, null, Modifier.size(20.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("End of files · $loadedCount loaded", style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+}
+
+/** Overscroll swipe-up at the bottom asks for the next page. */
+@Composable
+private fun rememberBottomSwipe(onSwipeUp: () -> Unit): NestedScrollConnection {
+    val callback = rememberUpdatedState(onSwipeUp)
+    return remember {
+        object : NestedScrollConnection {
+            private var overscroll = 0f
+            override fun onPostScroll(
+                consumed: androidx.compose.ui.geometry.Offset,
+                available: androidx.compose.ui.geometry.Offset,
+                source: NestedScrollSource
+            ): androidx.compose.ui.geometry.Offset {
+                // available.y < 0 = user keeps swiping up past the end.
+                if (available.y < 0f) {
+                    overscroll += -available.y
+                    if (overscroll > 120f) {
+                        overscroll = 0f
+                        callback.value()
+                    }
+                } else {
+                    overscroll = 0f
+                }
+                return androidx.compose.ui.geometry.Offset.Zero
+            }
+        }
+    }
+}
+
+@Composable
 private fun FileListOrGrid(
     files: List<VaultFile>, grid: Boolean,
     folders: List<VaultFolderItem> = emptyList(),
-    onDownload: (VaultFile) -> Unit
+    onDownload: (VaultFile) -> Unit,
+    paginate: Boolean = false,
+    loadingMore: Boolean = false,
+    hasMore: Boolean = false,
+    loadedCount: Int = files.size,
+    onLoadMore: () -> Unit = {}
 ) {
+    val loadMore = rememberUpdatedState(onLoadMore)
+    val canLoad = paginate && hasMore && !loadingMore
+    val bottomSwipe = rememberBottomSwipe { if (canLoad) loadMore.value() }
     if (grid) {
+        val gridState = rememberLazyGridState()
+        LaunchedEffect(gridState, files.size, canLoad) {
+            snapshotFlow { gridState.layoutInfo }.collect { info ->
+                val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: -1
+                if (canLoad && info.totalItemsCount > 0 &&
+                    lastVisible >= info.totalItemsCount - 7
+                ) loadMore.value()
+            }
+        }
         LazyVerticalGrid(
             columns = GridCells.Fixed(2),
-            modifier = Modifier.fillMaxSize(),
+            state = gridState,
+            modifier = Modifier.fillMaxSize().nestedScroll(bottomSwipe),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
             contentPadding = PaddingValues(bottom = 24.dp)
@@ -255,10 +333,25 @@ private fun FileListOrGrid(
             items(files, key = { it.id }) { file ->
                 FileTile(file, Modifier.fillMaxWidth(), onDownload = { onDownload(file) })
             }
+            if (paginate) {
+                item(key = "pagination-footer", span = { GridItemSpan(maxLineSpan) }) {
+                    PaginationFooter(loadingMore, hasMore, loadedCount, onLoadMore)
+                }
+            }
         }
     } else {
+        val listState = rememberLazyListState()
+        LaunchedEffect(listState, files.size, canLoad) {
+            snapshotFlow { listState.layoutInfo }.collect { info ->
+                val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: -1
+                if (canLoad && info.totalItemsCount > 0 &&
+                    lastVisible >= info.totalItemsCount - 6
+                ) loadMore.value()
+            }
+        }
         LazyColumn(
-            Modifier.fillMaxSize(),
+            Modifier.fillMaxSize().nestedScroll(bottomSwipe),
+            state = listState,
             verticalArrangement = Arrangement.spacedBy(12.dp),
             contentPadding = PaddingValues(bottom = 24.dp)
         ) {
@@ -281,6 +374,11 @@ private fun FileListOrGrid(
             }
             items(files, key = { it.id }) { file ->
                 FileRow(file, onDownload = { onDownload(file) })
+            }
+            if (paginate) {
+                item(key = "pagination-footer") {
+                    PaginationFooter(loadingMore, hasMore, loadedCount, onLoadMore)
+                }
             }
         }
     }
@@ -308,10 +406,48 @@ fun FilesScreen(client: TelegramClient) {
 
     val vaultFiles = rememberLoad("vault-files-$vaultReload") { client.loadVaultFiles(it) }
     val chats = rememberLoad("chat-folders") { client.loadChatFolders(it) }
-    val chatFiles = rememberLoad("chat-files-${openChat?.id ?: "none"}") { callback ->
+    // Chat-detail pagination: first page on open, older pages on scroll/swipe.
+    var chatFiles by remember { mutableStateOf<List<VaultFile>>(emptyList()) }
+    var chatHasMore by remember { mutableStateOf(false) }
+    var chatLoading by remember { mutableStateOf(false) }
+    var chatLoadingMore by remember { mutableStateOf(false) }
+    var chatError by remember { mutableStateOf<String?>(null) }
+
+    fun loadMoreChatFiles() {
+        val chat = openChat ?: return
+        if (chatLoading || chatLoadingMore || !chatHasMore) return
+        chatLoadingMore = true
+        client.loadMoreChatFiles(chat.id) { result ->
+            chatLoadingMore = false
+            result.fold(
+                onSuccess = { page ->
+                    chatFiles = (chatFiles + page.files)
+                        .distinctBy { it.messageId ?: it.id }
+                    chatHasMore = page.hasMore
+                },
+                onFailure = { status = it.message ?: "Could not load older files." }
+            )
+        }
+    }
+
+    LaunchedEffect(openChat?.id) {
         val chat = openChat
-        if (chat == null) callback(Result.success(emptyList()))
-        else client.loadChatFiles(chat.id, callback)
+        chatFiles = emptyList()
+        chatHasMore = false
+        chatError = null
+        if (chat != null) {
+            chatLoading = true
+            client.loadChatFiles(chat.id) { result ->
+                chatLoading = false
+                result.fold(
+                    onSuccess = { page ->
+                        chatFiles = page.files
+                        chatHasMore = page.hasMore
+                    },
+                    onFailure = { chatError = it.message ?: "Could not load from Telegram." }
+                )
+            }
+        }
     }
 
     fun download(file: VaultFile) {
@@ -455,16 +591,26 @@ fun FilesScreen(client: TelegramClient) {
         Box(Modifier.weight(1f)) {
             when {
                 openChat != null -> {
-                    LoadContent(chatFiles, Icons.Default.FolderOpen, "No files in this chat",
-                        "Videos, photos, audio and documents shared here will appear as files.",
-                        { it.isEmpty() }) { list ->
-                        val shown = sortFiles(filterFiles(list, query, kindFilter), sort)
-                        if (shown.isEmpty()) {
+                    val shown = sortFiles(filterFiles(chatFiles, query, kindFilter), sort)
+                    when {
+                        chatLoading && chatFiles.isEmpty() -> SkeletonRows()
+                        chatError != null && chatFiles.isEmpty() ->
+                            StateCard(Icons.Default.CloudOff, "Telegram data unavailable", chatError!!)
+                        chatFiles.isEmpty() ->
+                            StateCard(Icons.Default.FolderOpen, "No files in this chat",
+                                "Videos, photos, audio and documents shared here will appear as files.")
+                        shown.isEmpty() -> Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             StateCard(Icons.Default.SearchOff, "No matching files",
-                                "Try a different search or filter.")
-                        } else {
-                            FileListOrGrid(shown, grid, onDownload = ::download)
+                                "Try a different search or filter, or load older files.")
+                            PaginationFooter(chatLoadingMore, chatHasMore, chatFiles.size,
+                                ::loadMoreChatFiles)
                         }
+                        else -> FileListOrGrid(
+                            shown, grid, onDownload = ::download,
+                            paginate = true, loadingMore = chatLoadingMore,
+                            hasMore = chatHasMore, loadedCount = chatFiles.size,
+                            onLoadMore = ::loadMoreChatFiles
+                        )
                     }
                 }
                 segment == 0 -> {

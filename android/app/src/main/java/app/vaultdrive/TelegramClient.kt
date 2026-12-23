@@ -32,7 +32,10 @@ interface TelegramClient {
     fun submitTwoFactorPassword(password: String)
     fun logout()
     fun loadChatFolders(onResult: (Result<List<ChatFolder>>) -> Unit)
-    fun loadChatFiles(chatId: String, onResult: (Result<List<VaultFile>>) -> Unit)
+    /** First page of a chat's files (newest first); resets paging for that chat. */
+    fun loadChatFiles(chatId: String, onResult: (Result<ChatFilesPage>) -> Unit)
+    /** Next older page for a chat; deduped against pages already returned. */
+    fun loadMoreChatFiles(chatId: String, onResult: (Result<ChatFilesPage>) -> Unit)
     fun loadVaultFiles(onResult: (Result<List<VaultFile>>) -> Unit)
     fun loadTransfers(onResult: (Result<List<TransferItem>>) -> Unit)
     /** Starts a TDLib download; result is a human status (started / local path). */
@@ -76,7 +79,8 @@ class StubTelegramClient : TelegramClient {
         onResult(Result.failure(IllegalStateException("TDLib is not linked in this build yet.")))
 
     override fun loadChatFolders(onResult: (Result<List<ChatFolder>>) -> Unit) = unavailable(onResult)
-    override fun loadChatFiles(chatId: String, onResult: (Result<List<VaultFile>>) -> Unit) = unavailable(onResult)
+    override fun loadChatFiles(chatId: String, onResult: (Result<ChatFilesPage>) -> Unit) = unavailable(onResult)
+    override fun loadMoreChatFiles(chatId: String, onResult: (Result<ChatFilesPage>) -> Unit) = unavailable(onResult)
     override fun loadVaultFiles(onResult: (Result<List<VaultFile>>) -> Unit) = unavailable(onResult)
     override fun loadTransfers(onResult: (Result<List<TransferItem>>) -> Unit) = unavailable(onResult)
     override fun downloadFile(file: VaultFile, onResult: (Result<String>) -> Unit) = unavailable(onResult)
