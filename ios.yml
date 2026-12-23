@@ -1,0 +1,10 @@
+name: iOS
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install xcodegen
+      - run: cd ios && xcodegen generate
+      - run: xcodebuild -project ios/VaultDrive.xcodeproj -scheme VaultDrive -destination "generic/platform=iOS" CODE_SIGNING_ALLOWED=NO build
