@@ -25,7 +25,7 @@ class MainActivity : ComponentActivity() {
 fun VaultDriveApp() {
     val context = LocalContext.current
     val credentialStore = remember { KeystoreCredentialStore(context.applicationContext) }
-    val client = remember { StubTelegramClient() }
+    val client = remember { TdlibTelegramClient(context.applicationContext) }
     var authState by remember { mutableStateOf<AuthState>(AuthState.Loading) }
     var dark by remember { mutableStateOf(false) }
     var tab by remember { mutableIntStateOf(0) }

@@ -25,7 +25,7 @@ final class AppSession: ObservableObject {
     private let credentialStore: CredentialStore
     private var didRestore = false
 
-    init(client: TelegramClient = StubTelegramClient(),
+    init(client: TelegramClient = TdlibTelegramClient(),
          credentialStore: CredentialStore = KeychainCredentialStore()) {
         self.client = client
         self.credentialStore = credentialStore

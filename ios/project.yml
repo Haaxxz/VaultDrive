@@ -1,12 +1,19 @@
 name: VaultDrive
 options:
   bundleIdPrefix: app.vaultdrive
+packages:
+  TDLibKit:
+    url: https://github.com/Swiftgram/TDLibKit
+    exactVersion: 1.5.2-tdlib-1.8.71-96f502d3
 targets:
   VaultDrive:
     type: application
     platform: iOS
     deploymentTarget: "17.0"
     sources: [VaultDrive]
+    dependencies:
+      - package: TDLibKit
+        product: TDLibKit
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.vaultdrive.ios
